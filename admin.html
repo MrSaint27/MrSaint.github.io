@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mr Saint | CRM</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b0b0b;--panel:#151515;--line:#303030;--muted:#aaa;--text:#f4f4f4}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,Arial,sans-serif}
+header{padding:22px 5vw;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:900;letter-spacing:.16em}.wrap{width:min(1200px,90%);margin:34px auto}
+button,input,select{font:inherit}button{background:#eee;color:#111;border:0;padding:10px 16px;font-weight:700;cursor:pointer;border-radius:3px}button:disabled{opacity:.5;cursor:not-allowed}
+input,select{background:#0b0b0b;border:1px solid #444;color:#fff;padding:12px;width:100%;border-radius:3px}
+.card{background:var(--panel);border:1px solid var(--line);padding:20px;border-radius:5px}
+.login{max-width:440px;margin:10vh auto}.field{display:grid;gap:7px;margin:14px 0}.muted,.hint{color:var(--muted)}.error{color:#ff9b9b}.success{color:#a8e5b0}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:22px 0}.metric{font-size:2rem;font-weight:800;margin-top:5px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}nav button{background:#242424;color:#eee;border:1px solid #444}nav button.active{background:#eee;color:#111}
+table{width:100%;border-collapse:collapse;min-width:680px}th,td{text-align:left;padding:12px;border-bottom:1px solid var(--line);vertical-align:top}th{color:#bbb;font-size:.85rem}
+.table-wrap{overflow:auto}.hidden{display:none}.panel-title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.status{padding:5px 8px;border:1px solid #555;border-radius:20px;font-size:.8rem}.empty{padding:26px;text-align:center;color:var(--muted)}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}header{padding:16px 5vw}.metric{font-size:1.6rem}}
+@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}.wrap{width:92%}.card{padding:14px}}
+</style>
+</head>
+<body>
+<header><div class="brand">MR SAINT <span class="muted">/ CRM</span></div><div><span id="user-label" class="muted"></span> <button id="logout" class="hidden">Sign out</button></div></header>
+<main class="wrap">
+<section id="login-card" class="card login">
+<h1>Admin sign in</h1><p class="muted">Private Mr Saint customer and order dashboard.</p>
+<form id="login-form"><div class="field"><label>Email</label><input id="email" type="email" required autocomplete="username"></div>
+<div class="field"><label>Password</label><input id="password" type="password" required autocomplete="current-password"></div>
+<button type="submit">Sign in</button><p id="login-message" class="hint" role="status"></p></form>
+</section>
+<section id="dashboard" class="hidden">
+<div class="panel-title"><div><div class="muted">BUSINESS OVERVIEW</div><h1>Dashboard</h1></div><button id="refresh">Refresh data</button></div>
+<div class="grid">
+<div class="card"><div class="muted">Orders</div><div id="metric-orders" class="metric">—</div></div>
+<div class="card"><div class="muted">Customers</div><div id="metric-customers" class="metric">—</div></div>
+<div class="card"><div class="muted">Order value</div><div id="metric-sales" class="metric">—</div></div>
+<div class="card"><div class="muted">Payment records</div><div id="metric-payments" class="metric">—</div></div>
+</div>
+<nav><button data-tab="orders" class="active">Orders</button><button data-tab="customers">Customers</button><button data-tab="payments">Payment transactions</button></nav>
+<section id="tab-orders" class="card"><div class="panel-title"><h2>Orders</h2><select id="order-filter" style="max-width:190px"><option value="">All statuses</option><option>new</option><option>processing</option><option>completed</option><option>cancelled</option></select></div><div id="orders-table" class="table-wrap"></div></section>
+<section id="tab-customers" class="card hidden"><h2>Customers</h2><div id="customers-table" class="table-wrap"></div></section>
+<section id="tab-payments" class="card hidden"><h2>Payment transactions</h2><p class="muted">No payment gateway is connected. This table only displays transactions recorded manually or by a future verified payment integration.</p><div id="payments-table" class="table-wrap"></div></section>
+<p id="dashboard-message" class="hint" role="status"></p>
+</section>
+</main>
+<script>
+const SUPABASE_URL='YOUR_SUPABASE_PROJECT_URL';
+const SUPABASE_ANON_KEY='YOUR_SUPABASE_ANON_KEY';
+let db=null,allOrders=[];
+const money=n=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(Number(n||0));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function ready(){return SUPABASE_URL.startsWith('https://')&&!SUPABASE_ANON_KEY.startsWith('YOUR_')}
+function show(id,on){document.getElementById(id).classList.toggle('hidden',!on)}
+function msg(id,text,kind='hint'){const e=document.getElementById(id);e.textContent=text;e.className=kind}
+async function init(){
+ if(!ready()){msg('login-message','Add your Supabase project URL and anon key to admin.html before deployment.','error');return}
+ db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+ const {data:{session}}=await db.auth.getSession();setSession(session);
+ db.auth.onAuthStateChange((_event,session)=>setSession(session));
+}
+function setSession(session){show('login-card',!session);show('dashboard',!!session);show('logout',!!session);document.getElementById('user-label').textContent=session?.user?.email||'';if(session)loadDashboard();}
+document.getElementById('login-form').addEventListener('submit',async e=>{
+ e.preventDefault();msg('login-message','Signing in…');
+ const {error}=await db.auth.signInWithPassword({email:document.getElementById('email').value,password:document.getElementById('password').value});
+ msg('login-message',error?error.message:'Signed in.','error');
+});
+document.getElementById('logout').addEventListener('click',()=>db.auth.signOut());
+document.getElementById('refresh').addEventListener('click',loadDashboard);
+document.getElementById('order-filter').addEventListener('change',renderOrders);
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{
+ document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
+ ['orders','customers','payments'].forEach(t=>show('tab-'+t,t===b.dataset.tab));
+}));
+async function loadDashboard(){
+ msg('dashboard-message','Loading CRM data…');
+ const [orders,customers,payments]=await Promise.all([
+  db.from('orders').select('id,order_number,customer_id,status,payment_status,total_amount,currency,created_at,notes').order('created_at',{ascending:false}).limit(500),
+  db.from('customers').select('id,full_name,email,phone,created_at').order('created_at',{ascending:false}).limit(500),
+  db.from('payment_transactions').select('id,order_id,provider,provider_reference,amount,currency,status,created_at').order('created_at',{ascending:false}).limit(500)
+ ]);
+ const error=orders.error||customers.error||payments.error;
+ if(error){msg('dashboard-message',error.message,'error');return}
+ allOrders=orders.data||[];
+ document.getElementById('metric-orders').textContent=allOrders.length;
+ document.getElementById('metric-customers').textContent=(customers.data||[]).length;
+ document.getElementById('metric-sales').textContent=money(allOrders.reduce((n,o)=>n+Number(o.total_amount||0),0));
+ document.getElementById('metric-payments').textContent=(payments.data||[]).length;
+ renderOrders();
+ document.getElementById('customers-table').innerHTML=table(['Customer','Email','Phone','Joined'],(customers.data||[]).map(c=>[esc(c.full_name),esc(c.email),esc(c.phone||'—'),date(c.created_at)]));
+ document.getElementById('payments-table').innerHTML=table(['Date','Provider','Reference','Amount','Status'],(payments.data||[]).map(p=>[date(p.created_at),esc(p.provider),esc(p.provider_reference||'—'),money(p.amount),`<span class="status">${esc(p.status)}</span>`]));
+ msg('dashboard-message','CRM data updated.');
+}
+function renderOrders(){
+ const filter=document.getElementById('order-filter').value;
+ const rows=allOrders.filter(o=>!filter||o.status===filter).map(o=>[
+  `<strong>${esc(o.order_number)}</strong><br><span class="muted">${date(o.created_at)}</span>`,
+  money(o.total_amount),
+  `<span class="status">${esc(o.status)}</span>`,
+  `<span class="status">${esc(o.payment_status)}</span>`,
+  `<select aria-label="Update order ${esc(o.order_number)}" data-order-id="${esc(o.id)}"><option value="new" ${o.status==='new'?'selected':''}>new</option><option value="processing" ${o.status==='processing'?'selected':''}>processing</option><option value="completed" ${o.status==='completed'?'selected':''}>completed</option><option value="cancelled" ${o.status==='cancelled'?'selected':''}>cancelled</option></select>`
+ ]);
+ document.getElementById('orders-table').innerHTML=table(['Order','Total','Order status','Payment status','Update status'],rows);
+ document.querySelectorAll('[data-order-id]').forEach(sel=>sel.addEventListener('change',async()=>{
+  const {error}=await db.from('orders').update({status:sel.value}).eq('id',sel.dataset.orderId);
+  if(error){msg('dashboard-message',error.message,'error');return}loadDashboard();
+ }));
+}
+function table(headers,rows){if(!rows.length)return '<div class="empty">No records yet.</div>';return '<table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+function date(v){return v?new Date(v).toLocaleString('en-ZA'):'—'}
+init();
+</script>
+</body></html>
