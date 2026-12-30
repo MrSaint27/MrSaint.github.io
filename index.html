@@ -138,9 +138,84 @@ function removeItem(id){saveCart(readCart().filter(x=>x.id!==id));renderCart()}
 function clearCart(){saveCart([]);renderCart()}
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function formatRand(value){return 'R'+Number(value).toLocaleString('en-ZA',{minimumFractionDigits:0,maximumFractionDigits:2})}
-function renderCart(){const host=document.getElementById('cart-content');if(!host)return;const cart=readCart();if(!cart.length){host.innerHTML='<div class="empty"><h2>Your cart is empty</h2><p class="muted">Explore the collection and add something you like.</p><a class="btn" href="#templates">Browse templates</a></div>';return}const total=cart.reduce((sum,item)=>sum+item.price*item.qty,0);host.innerHTML=cart.map(item=>`<div class="cart-row"><div><strong>${escapeHtml(item.name)}</strong><div class="muted">${formatRand(item.price)} each</div></div><div class="qty-controls"><button aria-label="Decrease quantity" onclick="changeQty('${item.id}',-1)">−</button><strong>${item.qty}</strong><button aria-label="Increase quantity" onclick="changeQty('${item.id}',1)">+</button></div><strong>${formatRand(item.price*item.qty)}</strong><button class="remove-btn" onclick="removeItem('${item.id}')">Remove</button></div>`).join('')+`<div class="cart-total"><span>Total</span><span>${formatRand(total)}</span></div><button class="btn" type="button">Checkout</button><button class="btn secondary" onclick="clearCart()">Clear cart</button>`}
+function renderCart(){const host=document.getElementById('cart-content');if(!host)return;const cart=readCart();if(!cart.length){host.innerHTML='<div class="empty"><h2>Your cart is empty</h2><p class="muted">Explore the collection and add something you like.</p><a class="btn" href="#templates">Browse templates</a></div>';return}const total=cart.reduce((sum,item)=>sum+item.price*item.qty,0);host.innerHTML=cart.map(item=>`<div class="cart-row"><div><strong>${escapeHtml(item.name)}</strong><div class="muted">${formatRand(item.price)} each</div></div><div class="qty-controls"><button aria-label="Decrease quantity" onclick="changeQty('${item.id}',-1)">−</button><strong>${item.qty}</strong><button aria-label="Increase quantity" onclick="changeQty('${item.id}',1)">+</button></div><strong>${formatRand(item.price*item.qty)}</strong><button class="remove-btn" onclick="removeItem('${item.id}')">Remove</button></div>`).join('')+`<div class="cart-total"><span>Total</span><span>${formatRand(total)}</span></div><button class="btn" type="button" onclick="openCheckout()">Checkout / Submit order</button><button class="btn secondary" onclick="clearCart()">Clear cart</button>`}
 function showPage(route){const valid=['home','templates','about','contact','cart'];if(!valid.includes(route))route='home';document.querySelectorAll('.site-page').forEach(p=>p.classList.toggle('is-active',p.dataset.page===route));document.querySelectorAll('[data-route]').forEach(a=>{if(a.dataset.route===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});document.title=(route==='home'?'Home':route.charAt(0).toUpperCase()+route.slice(1))+' | Mr Saint';if(route==='cart')renderCart();window.scrollTo({top:0,behavior:'instant'})}
 function navigate(){showPage((location.hash||'#home').slice(1))}
-document.addEventListener('DOMContentLoaded',()=>{updateCartCount();navigate();window.addEventListener('hashchange',navigate);const form=document.getElementById('contact-form');if(form)form.addEventListener('submit',e=>{e.preventDefault();document.getElementById('form-message').textContent='Thank you. Your message has been prepared, but this demo site does not yet send messages to a business inbox.';form.reset()})});
+
+// Supabase public project settings. Set these after creating your Supabase project.
+const MR_SAINT_SUPABASE_URL = 'YOUR_SUPABASE_PROJECT_URL';
+const MR_SAINT_SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+
+function openCheckout(){
+  const cart=readCart();
+  if(!cart.length){alert('Your cart is empty.');return;}
+  const modal=document.getElementById('checkout-modal');
+  document.getElementById('checkout-status').textContent='';
+  modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
+  document.body.style.overflow='hidden';
+}
+function closeCheckout(){
+  const modal=document.getElementById('checkout-modal');
+  modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true');
+  document.body.style.overflow='';
+}
+async function submitCheckout(event){
+  event.preventDefault();
+  const checkoutForm=event.currentTarget;
+  const status=document.getElementById('checkout-status');
+  const button=document.getElementById('checkout-submit');
+  if(!MR_SAINT_SUPABASE_URL.startsWith('https://') || MR_SAINT_SUPABASE_ANON_KEY.startsWith('YOUR_')){
+    status.textContent='The order system is not connected yet. Please contact Mr Saint directly to place your order.';
+    return;
+  }
+  const form=new FormData(event.currentTarget);
+  const payload={
+    customer:{name:String(form.get('name')||'').trim(),email:String(form.get('email')||'').trim(),phone:String(form.get('phone')||'').trim()},
+    notes:String(form.get('notes')||'').trim(),
+    items:readCart().map(item=>({product_id:item.id,quantity:item.qty}))
+  };
+  button.disabled=true;button.textContent='Submitting…';status.textContent='';
+  try{
+    const response=await fetch(MR_SAINT_SUPABASE_URL.replace(/\/$/,'')+'/functions/v1/create-order',{
+      method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+MR_SAINT_SUPABASE_ANON_KEY,'apikey':MR_SAINT_SUPABASE_ANON_KEY},
+      body:JSON.stringify(payload)
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'Could not submit your order. Please try again.');
+    status.textContent='Thank you. Your order '+result.order_number+' has been submitted. No payment has been taken.';
+    saveCart([]);renderCart();checkoutForm.reset();
+    setTimeout(closeCheckout,3500);
+  }catch(error){status.textContent=error.message||'Something went wrong. Please try again.';}
+  finally{button.disabled=false;button.textContent='Submit order';}
+}
+
+document.addEventListener('DOMContentLoaded',()=>{updateCartCount();navigate();window.addEventListener('hashchange',navigate);const form=document.getElementById('contact-form');const checkoutForm=document.getElementById('checkout-form');if(checkoutForm)checkoutForm.addEventListener('submit',submitCheckout);if(form)form.addEventListener('submit',e=>{e.preventDefault();document.getElementById('form-message').textContent='Thank you. Your message has been prepared, but this demo site does not yet send messages to a business inbox.';form.reset()})});
 </script>
+
+<div id="checkout-modal" class="checkout-modal" aria-hidden="true">
+  <div class="checkout-backdrop" onclick="closeCheckout()"></div>
+  <section class="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+    <button class="checkout-close" type="button" aria-label="Close checkout" onclick="closeCheckout()">×</button>
+    <div class="eyebrow">Order request</div>
+    <h2 id="checkout-title">Complete your order</h2>
+    <p class="muted">Submit your order details. No payment will be taken on this website.</p>
+    <form id="checkout-form">
+      <div class="field"><label for="checkout-name">Full name</label><input id="checkout-name" name="name" autocomplete="name" required maxlength="120"></div>
+      <div class="field"><label for="checkout-email">Email address</label><input id="checkout-email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+      <div class="field"><label for="checkout-phone">Phone number</label><input id="checkout-phone" name="phone" type="tel" autocomplete="tel" required maxlength="40"></div>
+      <div class="field"><label for="checkout-notes">Order notes (optional)</label><textarea id="checkout-notes" name="notes" maxlength="1000" placeholder="Any details about your order?"></textarea></div>
+      <p id="checkout-status" class="notice" role="status" aria-live="polite"></p>
+      <button class="btn" id="checkout-submit" type="submit">Submit order</button>
+      <button class="btn secondary" type="button" onclick="closeCheckout()">Back to cart</button>
+    </form>
+  </section>
+</div>
+<style>
+.checkout-modal{display:none;position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;padding:18px}
+.checkout-modal.is-open{display:flex}.checkout-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.78)}
+.checkout-dialog{position:relative;z-index:1;width:min(560px,100%);max-height:92vh;overflow:auto;background:#151515;border:1px solid #555;padding:26px;color:#f5f5f5;box-shadow:0 20px 80px #000}
+.checkout-dialog h2{font-size:2rem;line-height:1.1;margin:8px 0}.checkout-close{position:absolute;right:14px;top:8px;background:none;border:0;color:#fff;font-size:2rem;cursor:pointer}
+.checkout-dialog .btn{margin-right:8px}.checkout-dialog .field{margin:12px 0}
+</style>
+
 </body></html>
